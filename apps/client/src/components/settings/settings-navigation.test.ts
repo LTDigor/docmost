@@ -12,6 +12,7 @@ vi.hoisted(() => {
 
 import {
   filterSettingsNavigationGroups,
+  type SettingsNavigationContext,
   type SettingsNavigationGroup,
 } from "./settings-navigation";
 import { groupedData } from "./settings-sidebar";
@@ -103,5 +104,24 @@ describe("filterSettingsNavigationGroups", () => {
       role: "admin",
     });
     expect(securityItem?.feature).toBeUndefined();
+  });
+
+  it("shows MCP access to members only when the workspace MCP toggle is on", () => {
+    const member = {
+      isAdmin: false,
+      isOwner: false,
+      isMember: true,
+      isCloud: false,
+    };
+
+    const accountLabels = (context: SettingsNavigationContext) =>
+      filterSettingsNavigationGroups(groupedData, context)
+        .find((group) => group.heading === "Account")
+        ?.items.map((item) => item.label);
+
+    expect(accountLabels({ ...member, isMcpEnabled: true })).toContain(
+      "MCP access",
+    );
+    expect(accountLabels(member)).not.toContain("MCP access");
   });
 });

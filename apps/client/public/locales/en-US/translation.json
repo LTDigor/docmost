@@ -1085,5 +1085,13 @@
   "Added {{name}} to favorites": "Added {{name}} to favorites",
   "Removed {{name}} from favorites": "Removed {{name}} from favorites",
   "Page menu for {{name}}": "Page menu for {{name}}",
-  "Create subpage of {{name}}": "Create subpage of {{name}}"
+  "Create subpage of {{name}}": "Create subpage of {{name}}",
+  "MCP access": "MCP access",
+  "MCP is not available yet": "MCP is not available yet",
+  "Ask your workspace administrator to enable MCP in AI settings before creating a token.": "Ask your workspace administrator to enable MCP in AI settings before creating a token.",
+  "Create a read-only MCP token and give its value to your AI client. The token acts as your account, so it can only read pages you can see.": "Create a read-only MCP token and give its value to your AI client. The token acts as your account, so it can only read pages you can see.",
+  "MCP tokens": "MCP tokens",
+  "Create MCP token": "Create MCP token",
+  "Client auth header": "Client auth header",
+  "Read-only tools": "Read-only tools"
 }

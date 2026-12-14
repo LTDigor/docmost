@@ -1084,5 +1084,13 @@
   "Added {{name}} to favorites": "{{name}} добавлено в избранное",
   "Removed {{name}} from favorites": "{{name}} удалено из избранного",
   "Page menu for {{name}}": "Меню страницы для {{name}}",
-  "Create subpage of {{name}}": "Создать подстраницу для {{name}}"
+  "Create subpage of {{name}}": "Создать подстраницу для {{name}}",
+  "MCP access": "MCP-доступ",
+  "MCP is not available yet": "MCP ещё недоступен",
+  "Ask your workspace administrator to enable MCP in AI settings before creating a token.": "Попросите администратора включить MCP в настройках ИИ, прежде чем создавать токен.",
+  "Create a read-only MCP token and give its value to your AI client. The token acts as your account, so it can only read pages you can see.": "Создайте MCP-токен только для чтения и передайте его значение вашему AI-клиенту. Токен действует от имени вашего аккаунта, поэтому видит только доступные вам страницы.",
+  "MCP tokens": "MCP-токены",
+  "Create MCP token": "Создать MCP-токен",
+  "Client auth header": "Заголовок авторизации клиента",
+  "Read-only tools": "Инструменты только для чтения"
 }
