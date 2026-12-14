@@ -15,6 +15,7 @@ import {
   IconSparkles,
   IconHistory,
   IconShieldCheck,
+  IconPlugConnected,
 } from "@tabler/icons-react";
 import { Link, useLocation } from "react-router-dom";
 import classes from "./settings.module.css";
@@ -23,6 +24,7 @@ import { isCloud } from "@/lib/config.ts";
 import useUserRole from "@/hooks/use-user-role.tsx";
 import { useAtom } from "jotai";
 import { entitlementAtom } from "@/ee/entitlement/entitlement-atom";
+import { workspaceAtom } from "@/features/user/atoms/current-user-atom.ts";
 import { Feature } from "@/ee/features";
 import { useUpgradeLabel } from "@/ee/hooks/use-upgrade-label";
 import {
@@ -73,6 +75,12 @@ export const groupedData: DataGroup[] = [
         icon: IconKey,
         path: "/settings/account/api-keys",
         feature: Feature.API_KEYS,
+      },
+      {
+        label: "MCP access",
+        icon: IconPlugConnected,
+        path: "/settings/account/mcp",
+        requiresMcp: true,
       },
     ],
   },
@@ -145,6 +153,8 @@ export default function SettingsSidebar() {
   const { goBack } = useSettingsNavigation();
   const { isAdmin, isOwner, isMember } = useUserRole();
   const [entitlements] = useAtom(entitlementAtom);
+  const [workspace] = useAtom(workspaceAtom);
+  const isMcpEnabled = workspace?.settings?.ai?.mcp === true;
   const upgradeLabel = useUpgradeLabel();
   const [mobileSidebarOpened] = useAtom(mobileSidebarAtom);
   const toggleMobileSidebar = useToggleSidebar(mobileSidebarAtom);
@@ -166,6 +176,7 @@ export default function SettingsSidebar() {
     isOwner,
     isMember,
     isCloud: isCloud(),
+    isMcpEnabled,
   }) as DataGroup[];
 
   const menuItems = visibleGroups.map((group) => {

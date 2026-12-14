@@ -7,6 +7,7 @@ export type SettingsNavigationItem = {
   feature?: string;
   role?: "admin" | "owner";
   env?: "cloud" | "selfhosted";
+  requiresMcp?: boolean;
 };
 
 export type SettingsNavigationGroup = {
@@ -19,6 +20,7 @@ export type SettingsNavigationContext = {
   isOwner: boolean;
   isMember: boolean;
   isCloud: boolean;
+  isMcpEnabled?: boolean;
 };
 
 export function canShowSettingsNavigationItem(
@@ -29,6 +31,7 @@ export function canShowSettingsNavigationItem(
   if (item.env === "selfhosted" && context.isCloud) return false;
   if (item.role === "admin" && !context.isAdmin) return false;
   if (item.role === "owner" && !context.isOwner) return false;
+  if (item.requiresMcp && !context.isMcpEnabled) return false;
   return true;
 }
 

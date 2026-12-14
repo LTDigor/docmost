@@ -1,4 +1,6 @@
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useAtom } from "jotai";
+import { workspaceAtom } from "@/features/user/atoms/current-user-atom.ts";
 import SetupWorkspace from "@/pages/auth/setup-workspace.tsx";
 import LoginPage from "@/pages/auth/login";
 import Home from "@/pages/dashboard/home";
@@ -36,6 +38,7 @@ import { MfaChallengePage } from "@/ee/mfa/pages/mfa-challenge-page";
 import { MfaSetupRequiredPage } from "@/ee/mfa/pages/mfa-setup-required-page";
 import SpaceTrash from "@/pages/space/space-trash.tsx";
 import UserApiKeys from "@/ee/api-key/pages/user-api-keys";
+import UserMcpTokens from "@/ee/mcp/pages/user-mcp-tokens.tsx";
 import WorkspaceApiKeys from "@/ee/api-key/pages/workspace-api-keys";
 import AiSettings from "@/ee/ai/pages/ai-settings.tsx";
 import AuditLogs from "@/ee/audit/pages/audit-logs.tsx";
@@ -51,8 +54,17 @@ import type { ReactElement } from "react";
 
 function WorkspaceSettingsRoute({ children }: { children: ReactElement }) {
   const { isMember } = useUserRole();
+  const location = useLocation();
+  const [workspace] = useAtom(workspaceAtom);
+  const isMcpEnabled = workspace?.settings?.ai?.mcp === true;
 
   if (isMember) {
+    // AI settings are admin-only, but its MCP tab is the documented entry
+    // point for students, so members land on their own MCP token page.
+    if (location.pathname.startsWith("/settings/ai") && isMcpEnabled) {
+      return <Navigate to="/settings/account/mcp" replace />;
+    }
+
     return <Navigate to="/settings/account/profile" replace />;
   }
 
@@ -125,6 +137,7 @@ export default function App() {
               element={<AccountPreferences />}
             />
             <Route path={"account/api-keys"} element={<UserApiKeys />} />
+            <Route path={"account/mcp"} element={<UserMcpTokens />} />
             <Route
               path={"workspace"}
               element={
