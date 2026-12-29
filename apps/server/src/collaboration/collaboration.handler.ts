@@ -95,7 +95,9 @@ export class CollaborationHandler {
           (doc) => {
             // Compared with the live document, so edits that are not saved to the
             // database yet count too. A mismatch is returned, not thrown: an
-            // error would not reach a caller on another collab server.
+            // error would not reach a caller on another collab server. The
+            // connection still stores the document afterwards, so the next read
+            // from the database is up to date.
             if (
               expectedRevision &&
               expectedRevision !==

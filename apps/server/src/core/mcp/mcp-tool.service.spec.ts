@@ -501,7 +501,17 @@ describe('McpToolService', () => {
     });
 
     it('checks the revision before touching the title', async () => {
-      const { service, pageService } = makeService();
+      const { service, pageService, pageRepo } = makeService();
+      const stored = {
+        id: 'page-1',
+        spaceId: 'space-1',
+        workspaceId: 'workspace-1',
+        contributorIds: [],
+      };
+      const afterWrite = { ...stored, contributorIds: ['creator'] };
+      pageRepo.findById
+        .mockResolvedValueOnce(stored)
+        .mockResolvedValueOnce(afterWrite);
       const input = {
         pageId: 'page-1',
         title: 'New',
@@ -520,6 +530,8 @@ describe('McpToolService', () => {
         writeContext.user,
         'rev-1',
       );
+      // The stored contributors must not be overwritten with the old list.
+      expect(pageService.update.mock.calls[0][0]).toBe(afterWrite);
       // The content is already written, so it is not sent a second time.
       expect(pageService.update.mock.calls[0][1]).toEqual({
         pageId: 'page-1',

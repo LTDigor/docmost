@@ -50,7 +50,7 @@ export class McpServerFactory {
             .enum(['markdown', 'json'])
             .optional()
             .describe(
-              'markdown by default. json returns the full ProseMirror document and its revision.',
+              'markdown by default. json returns the full ProseMirror document and its revision, or an error if the page is too large.',
             ),
         },
         annotations: readOnlyAnnotations,

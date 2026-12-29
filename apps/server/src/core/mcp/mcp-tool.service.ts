@@ -411,7 +411,7 @@ export class McpToolService {
       throw new BadRequestException('revision is only used with content');
     }
 
-    const page = await this.findEditablePage(input.pageId, context);
+    let page = await this.findEditablePage(input.pageId, context);
     const content = this.parseContent(input.content, input.format);
     const checkRevision = Boolean(input.revision);
 
@@ -425,6 +425,9 @@ export class McpToolService {
         context.user,
         input.revision,
       );
+      // Saving the content changed the contributors, and update() below writes
+      // them back from the page it is given.
+      page = await this.findEditablePage(page.id, context);
     }
 
     await this.pageService.update(

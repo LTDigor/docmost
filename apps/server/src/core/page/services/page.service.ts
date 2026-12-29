@@ -4,6 +4,7 @@ import {
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { CreatePageDto, ContentFormat } from '../dto/create-page.dto';
 import { ContentOperation, UpdatePageDto } from '../dto/update-page.dto';
@@ -275,8 +276,13 @@ export class PageService {
       { operation, prosemirrorJson, user, expectedRevision },
     );
 
-    // Without an explicit confirmation the check may not have run at all.
-    if (expectedRevision && !result?.applied) {
+    if (expectedRevision && !result) {
+      // Collaboration sync is off, so nothing was checked or written.
+      throw new ServiceUnavailableException(
+        'The page revision could not be checked, nothing was written.',
+      );
+    }
+    if (expectedRevision && !result.applied) {
       throw new ConflictException(
         'Page changed since it was read. Read it again and repeat the edit.',
       );
