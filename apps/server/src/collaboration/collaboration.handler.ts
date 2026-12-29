@@ -8,6 +8,7 @@ import {
 import { setYjsMark, updateYjsMarkAttribute, YjsSelection } from './yjs.util';
 import * as Y from 'yjs';
 import { User } from '@docmost/db/types/entity.types';
+import { getProsemirrorRevision } from '../common/helpers/prosemirror/revision';
 
 export type CollabEventHandlers = ReturnType<
   CollaborationHandler['getHandlers']
@@ -81,15 +82,33 @@ export class CollaborationHandler {
           prosemirrorJson: any;
           operation: string;
           user: User;
+          expectedRevision?: string;
         },
-      ) => {
-        const { prosemirrorJson, operation, user } = payload;
+      ): Promise<{ applied: boolean }> => {
+        const { prosemirrorJson, operation, user, expectedRevision } = payload;
+        let applied = true;
         this.logger.debug('Updating page content via yjs', documentName);
         await this.withYdocConnection(
           hocuspocus,
           documentName,
           { user },
           (doc) => {
+            // Compared with the live document, so edits that are not saved to the
+            // database yet count too. A mismatch is returned, not thrown: an
+            // error would not reach a caller on another collab server. The
+            // connection still stores the document afterwards, so the next read
+            // from the database is up to date.
+            if (
+              expectedRevision &&
+              expectedRevision !==
+                getProsemirrorRevision(
+                  TiptapTransformer.fromYdoc(doc, 'default'),
+                )
+            ) {
+              applied = false;
+              return;
+            }
+
             const fragment = doc.getXmlFragment('default');
 
             if (operation === 'replace') {
@@ -111,6 +130,7 @@ export class CollaborationHandler {
             }
           },
         );
+        return { applied };
       },
     };
   }

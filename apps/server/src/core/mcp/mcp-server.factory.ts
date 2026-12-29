@@ -20,7 +20,7 @@ export class McpServerFactory {
   createServer(context: McpRequestContext): McpServer {
     const server = new McpServer({
       name: 'docmost-knowledge-source',
-      version: '0.2.0',
+      version: '0.3.0',
     });
 
     server.registerTool(
@@ -42,9 +42,16 @@ export class McpServerFactory {
       'get_page',
       {
         title: 'Get page',
-        description: 'Read a visible Docmost page as clean Markdown.',
+        description:
+          'Read a visible Docmost page as clean Markdown. Markdown loses page mentions and other Docmost-specific data, so to edit inside a page read it with format json, change the document and send it to update_page with operation replace, format json and the returned revision.',
         inputSchema: {
           pageId: z.string().min(1),
+          format: z
+            .enum(['markdown', 'json'])
+            .optional()
+            .describe(
+              'markdown by default. json returns the full ProseMirror document and its revision, or an error if the page is too large.',
+            ),
         },
         annotations: readOnlyAnnotations,
       },
@@ -162,6 +169,13 @@ export class McpServerFactory {
             .describe(
               'Content format, markdown by default. For json pass a serialized ProseMirror document.',
             ),
+          revision: z
+            .string()
+            .min(1)
+            .optional()
+            .describe(
+              'Revision from get_page with format json. The content is written only if the page has not changed since. Pass it whenever you replace content you have read.',
+            ),
         },
         annotations: {
           readOnlyHint: false,
@@ -170,6 +184,39 @@ export class McpServerFactory {
         },
       },
       (input) => this.toolService.updatePage(input, context),
+    );
+
+    server.registerTool(
+      'move_page',
+      {
+        title: 'Move page',
+        description:
+          'Change where a Docmost page stands in the page tree of its space; its child pages move with it. Pass exactly one of afterPageId, beforePageId or parentPageId.',
+        inputSchema: {
+          pageId: z.string().min(1),
+          afterPageId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Place the page right after this one, on its level.'),
+          beforePageId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Place the page right before this one, on its level.'),
+          parentPageId: z
+            .string()
+            .min(1)
+            .optional()
+            .describe('Place the page last among the children of this one.'),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+        },
+      },
+      (input) => this.toolService.movePage(input, context),
     );
 
     server.registerTool(

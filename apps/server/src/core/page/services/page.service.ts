@@ -1,8 +1,10 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { CreatePageDto, ContentFormat } from '../dto/create-page.dto';
 import { ContentOperation, UpdatePageDto } from '../dto/update-page.dto';
@@ -52,6 +54,9 @@ import {
   extractPageSlugId,
 } from '../../../integrations/export/utils';
 import { markdownToHtml } from '@docmost/editor-ext';
+import { TiptapTransformer } from '@hocuspocus/transformer';
+import * as Y from 'yjs';
+import { getProsemirrorRevision } from '../../../common/helpers/prosemirror/revision';
 import { WatcherService } from '../../watcher/watcher.service';
 import { sql } from 'kysely';
 import { TransclusionService } from '../transclusion/transclusion.service';
@@ -260,15 +265,43 @@ export class PageService {
     operation: ContentOperation,
     format: ContentFormat,
     user: User,
+    expectedRevision?: string,
   ): Promise<void> {
     const prosemirrorJson = await this.parseProsemirrorContent(content, format);
 
     const documentName = `page.${pageId}`;
-    await this.collaborationGateway.handleYjsEvent(
+    const result = await this.collaborationGateway.handleYjsEvent(
       'updatePageContent',
       documentName,
-      { operation, prosemirrorJson, user },
+      { operation, prosemirrorJson, user, expectedRevision },
     );
+
+    if (expectedRevision && !result) {
+      // Collaboration sync is off, so nothing was checked or written.
+      throw new ServiceUnavailableException(
+        'The page revision could not be checked, nothing was written.',
+      );
+    }
+    if (expectedRevision && !result.applied) {
+      throw new ConflictException(
+        'Page changed since it was read. Read it again and repeat the edit.',
+      );
+    }
+  }
+
+  /**
+   * Page content as the collaboration server sees it, with the revision that
+   * updatePageContent accepts. It is built from the Yjs state because the
+   * content column of an imported page can lack default node attributes.
+   * Expects a page loaded with includeContent and includeYdoc.
+   */
+  getContentWithRevision(page: Page): { content: any; revision: string } {
+    const state = page.ydoc ?? createYdocFromJson(page.content);
+    const doc = new Y.Doc();
+    if (state) Y.applyUpdate(doc, new Uint8Array(state));
+
+    const content = TiptapTransformer.fromYdoc(doc, 'default');
+    return { content, revision: getProsemirrorRevision(content) };
   }
 
   async getSidebarPages(
@@ -820,6 +853,41 @@ export class PageService {
       },
       dto.pageId,
     );
+  }
+
+  /**
+   * Position right before or after a sibling. The moved page is skipped, so it
+   * is never treated as its own neighbour.
+   */
+  async getPositionNextTo(
+    sibling: Page,
+    side: 'before' | 'after',
+    movedPageId: string,
+  ): Promise<string> {
+    const isAfter = side === 'after';
+    const position = sql<string>`position collate "C"`;
+
+    const neighbour = await this.db
+      .selectFrom('pages')
+      .select(['position'])
+      .where('spaceId', '=', sibling.spaceId)
+      .where('parentPageId', 'is not distinct from', sibling.parentPageId)
+      .where('deletedAt', 'is', null)
+      .where('id', '!=', movedPageId)
+      .where(position, isAfter ? '>' : '<', sibling.position)
+      .orderBy(position, isAfter ? 'asc' : 'desc')
+      .limit(1)
+      .executeTakeFirst();
+
+    return isAfter
+      ? generateJitteredKeyBetween(
+          sibling.position,
+          neighbour?.position ?? null,
+        )
+      : generateJitteredKeyBetween(
+          neighbour?.position ?? null,
+          sibling.position,
+        );
   }
 
   async getPageBreadCrumbs(childPageId: string) {

@@ -10,7 +10,11 @@ jest.mock('../page/services/page.service', () => ({
   PageService: class PageService {},
 }));
 
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+} from '@nestjs/common';
 import { AuditEvent } from '../../common/events/audit-events';
 import { McpTextSerializer } from './mcp-text-serializer';
 import { McpToolService } from './mcp-tool.service';
@@ -91,6 +95,15 @@ describe('McpToolService', () => {
     const pageService = {
       create: jest.fn().mockResolvedValue({ id: 'new-page' }),
       update: jest.fn().mockResolvedValue({ id: 'page-1' }),
+      updatePageContent: jest.fn().mockResolvedValue(undefined),
+      movePage: jest.fn().mockResolvedValue(undefined),
+      nextPagePosition: jest.fn().mockResolvedValue('a9end'),
+      getPositionNextTo: jest.fn().mockResolvedValue('a5mid'),
+      getPageBreadCrumbs: jest.fn().mockResolvedValue([{ id: 'parent-1' }]),
+      getContentWithRevision: jest.fn().mockReturnValue({
+        content: { type: 'doc', content: [{ type: 'mention' }] },
+        revision: 'rev-1',
+      }),
       removePage: jest.fn().mockResolvedValue(undefined),
       getSidebarPages: jest.fn().mockResolvedValue({
         items: [
@@ -248,6 +261,42 @@ describe('McpToolService', () => {
     );
   });
 
+  it('reads pages as parseable json with a revision', async () => {
+    const { service, pageRepo } = makeService();
+
+    const result = await service.getPage(
+      { pageId: 'page-1', format: 'json' },
+      context,
+    );
+
+    expect(pageRepo.findById).toHaveBeenCalledWith('page-1', {
+      includeContent: true,
+      includeSpace: true,
+      includeYdoc: true,
+    });
+    expect(JSON.parse(textOf(result))).toEqual(
+      expect.objectContaining({
+        pageId: 'page-1',
+        revision: 'rev-1',
+        content: { type: 'doc', content: [{ type: 'mention' }] },
+      }),
+    );
+  });
+
+  it('refuses to cut an oversized json document', async () => {
+    const { service, auditService } = makeService({
+      environmentService: {
+        getAppUrl: () => 'https://docmost.offercore.ru',
+        getMcpMaxPageChars: () => 10,
+      },
+    });
+
+    await expect(
+      service.getPage({ pageId: 'page-1', format: 'json' }, context),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(auditService.log).not.toHaveBeenCalled();
+  });
+
   it('rejects pages outside token space scope before returning content', async () => {
     const pageRepo = {
       findById: jest.fn().mockResolvedValue({
@@ -357,6 +406,10 @@ describe('McpToolService', () => {
       await expect(
         service.deletePage({ pageId: 'page-1' }, ctx),
       ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.movePage({ pageId: 'page-1', afterPageId: 'parent-1' }, ctx),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pageService.movePage).not.toHaveBeenCalled();
       expect(pageService.create).not.toHaveBeenCalled();
       expect(pageService.update).not.toHaveBeenCalled();
       expect(pageService.removePage).not.toHaveBeenCalled();
@@ -445,6 +498,189 @@ describe('McpToolService', () => {
         }),
         writeContext.user,
       );
+    });
+
+    it('checks the revision before touching the title', async () => {
+      const { service, pageService, pageRepo } = makeService();
+      const stored = {
+        id: 'page-1',
+        spaceId: 'space-1',
+        workspaceId: 'workspace-1',
+        contributorIds: [],
+      };
+      const afterWrite = { ...stored, contributorIds: ['creator'] };
+      pageRepo.findById
+        .mockResolvedValueOnce(stored)
+        .mockResolvedValueOnce(afterWrite);
+      const input = {
+        pageId: 'page-1',
+        title: 'New',
+        content: '{"type":"doc","content":[]}',
+        format: 'json' as const,
+        operation: 'replace' as const,
+        revision: 'rev-1',
+      };
+
+      await service.updatePage(input, writeContext);
+      expect(pageService.updatePageContent).toHaveBeenCalledWith(
+        'page-1',
+        { type: 'doc', content: [] },
+        'replace',
+        'json',
+        writeContext.user,
+        'rev-1',
+      );
+      // The stored contributors must not be overwritten with the old list.
+      expect(pageService.update.mock.calls[0][0]).toBe(afterWrite);
+      // The content is already written, so it is not sent a second time.
+      expect(pageService.update.mock.calls[0][1]).toEqual({
+        pageId: 'page-1',
+        title: 'New',
+        icon: undefined,
+      });
+
+      pageService.update.mockClear();
+      pageService.updatePageContent.mockRejectedValue(new ConflictException());
+      await expect(
+        service.updatePage(input, writeContext),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(pageService.update).not.toHaveBeenCalled();
+    });
+
+    describe('move_page', () => {
+      const pages: Record<string, any> = {
+        moved: { id: 'moved', parentPageId: 'root' },
+        sibling: { id: 'sibling', parentPageId: 'root' },
+        child: { id: 'child', parentPageId: 'moved' },
+        other: { id: 'other', parentPageId: 'section' },
+        section: { id: 'section', parentPageId: null },
+        root: { id: 'root', parentPageId: null },
+        foreign: { id: 'foreign', parentPageId: null, spaceId: 'space-3' },
+      };
+      const moveContext = {
+        ...writeContext,
+        token: { ...writeContext.token, allowedSpaceIds: [] },
+      };
+
+      function makeMoveService(overrides: Record<string, any> = {}) {
+        return makeService({
+          pageRepo: {
+            findById: jest.fn().mockImplementation((id: string) =>
+              Promise.resolve({
+                spaceId: 'space-1',
+                workspaceId: 'workspace-1',
+                deletedAt: null,
+                title: id,
+                slugId: id,
+                space: { slug: 'hr' },
+                ...pages[id],
+              }),
+            ),
+          },
+          ...overrides,
+        });
+      }
+
+      it.each([
+        ['afterPageId', 'after'],
+        ['beforePageId', 'before'],
+      ])('places a page by %s on the same level', async (key, side) => {
+        const { service, pageService, auditService } = makeMoveService();
+
+        await service.movePage(
+          { pageId: 'moved', [key]: 'sibling' },
+          moveContext,
+        );
+
+        expect(pageService.getPositionNextTo).toHaveBeenCalledWith(
+          expect.objectContaining({ id: 'sibling' }),
+          side,
+          'moved',
+        );
+        expect(pageService.movePage).toHaveBeenCalledWith(
+          { pageId: 'moved', position: 'a5mid', parentPageId: 'root' },
+          expect.objectContaining({ id: 'moved' }),
+        );
+        expect(auditService.log).toHaveBeenCalledWith(
+          expect.objectContaining({ event: AuditEvent.MCP_PAGE_MOVED }),
+        );
+      });
+
+      it('places a page last under a new parent or at the space root', async () => {
+        const { service, pageService } = makeMoveService();
+
+        await service.movePage(
+          { pageId: 'moved', parentPageId: 'section' },
+          moveContext,
+        );
+        expect(pageService.nextPagePosition).toHaveBeenCalledWith(
+          'space-1',
+          'section',
+        );
+        expect(pageService.movePage).toHaveBeenLastCalledWith(
+          { pageId: 'moved', position: 'a9end', parentPageId: 'section' },
+          expect.anything(),
+        );
+
+        await service.movePage(
+          { pageId: 'moved', afterPageId: 'section' },
+          moveContext,
+        );
+        expect(pageService.movePage).toHaveBeenLastCalledWith(
+          { pageId: 'moved', position: 'a5mid', parentPageId: null },
+          expect.anything(),
+        );
+      });
+
+      it.each([
+        ['no target', {}],
+        ['two targets', { afterPageId: 'sibling', parentPageId: 'section' }],
+        ['itself', { afterPageId: 'moved' }],
+        ['another space', { afterPageId: 'foreign' }],
+        ['its own child', { parentPageId: 'child' }],
+        ['its own children level', { afterPageId: 'child' }],
+      ])('rejects a move to %s', async (_name, target) => {
+        const { service, pageService } = makeMoveService();
+        pageService.getPageBreadCrumbs.mockResolvedValue([
+          { id: 'moved' },
+          { id: 'child' },
+        ]);
+
+        await expect(
+          service.movePage({ pageId: 'moved', ...target }, moveContext),
+        ).rejects.toBeInstanceOf(BadRequestException);
+        expect(pageService.movePage).not.toHaveBeenCalled();
+      });
+
+      it('needs edit rights on the new parent and in the space', async () => {
+        const noParent = makeMoveService({
+          pageAccessService: {
+            validateCanView: jest.fn().mockResolvedValue(undefined),
+            validateCanEdit: jest
+              .fn()
+              .mockImplementation((page: any) =>
+                page.id === 'section'
+                  ? Promise.reject(new ForbiddenException())
+                  : Promise.resolve({ hasRestriction: false }),
+              ),
+          },
+        });
+        const noSpace = makeMoveService({
+          spaceAbility: {
+            createForUser: jest.fn().mockResolvedValue({ cannot: () => true }),
+          },
+        });
+
+        for (const { service, pageService } of [noParent, noSpace]) {
+          await expect(
+            service.movePage(
+              { pageId: 'moved', afterPageId: 'other' },
+              moveContext,
+            ),
+          ).rejects.toBeInstanceOf(ForbiddenException);
+          expect(pageService.movePage).not.toHaveBeenCalled();
+        }
+      });
     });
 
     it('moves a page to trash by its UUID', async () => {
