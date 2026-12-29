@@ -1092,5 +1092,12 @@
   "MCP tokens": "MCP-токены",
   "Create MCP token": "Создать MCP-токен",
   "Client auth header": "Заголовок авторизации клиента",
-  "Read-only tools": "Инструменты только для чтения"
+  "Read-only tools": "Инструменты только для чтения",
+  "Allow editing": "Разрешить редактирование",
+  "Make read-only": "Сделать только для чтения",
+  "Read-only": "Только чтение",
+  "The token can create and edit pages and move them to trash on your behalf.": "Токен сможет от вашего имени создавать и менять страницы, а также перемещать их в корзину.",
+  "This token can now edit pages": "Теперь токен может менять страницы",
+  "This token is now read-only": "Теперь токен только для чтения",
+  "MCP tokens are read-only by default and only work with the /mcp endpoint.": "MCP-токены по умолчанию только для чтения и работают только с адресом /mcp."
 }

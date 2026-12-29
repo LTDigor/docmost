@@ -10,10 +10,10 @@ import { KyselyDB } from '@docmost/db/types/kysely.types';
 import { User, Workspace } from '@docmost/db/types/entity.types';
 import { SpaceMemberRepo } from '@docmost/db/repos/space/space-member.repo';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
-import { UserRole } from '../../common/helpers/types/permission';
 import { AuditEvent, AuditResource } from '../../common/events/audit-events';
 import { MCP_TOKEN_PREFIX } from './mcp.constants';
 import { McpAuditService } from './mcp-audit.service';
+import { isWorkspaceAdmin } from './mcp-permissions';
 import { McpAccessTokenRecord, McpSafeToken } from './mcp.types';
 
 @Injectable()
@@ -43,11 +43,15 @@ export class McpTokenService {
     name: string;
     expiresAt?: string;
     allowedSpaceIds?: string[];
+    canWrite?: boolean;
     user: User;
     workspace: Workspace;
     ipAddress?: string;
   }): Promise<McpSafeToken> {
     this.assertMcpCanBeManaged(opts.workspace);
+
+    const canWrite = opts.canWrite === true;
+    if (canWrite) this.assertCanGrantWrite(opts.user);
 
     const allowedSpaceIds = await this.normalizeAllowedSpaceIds(
       opts.user.id,
@@ -65,6 +69,7 @@ export class McpTokenService {
         creatorId: opts.user.id,
         workspaceId: opts.workspace.id,
         allowedSpaceIds: allowedSpaceIds.length ? allowedSpaceIds : null,
+        canWrite,
         expiresAt: opts.expiresAt ? new Date(opts.expiresAt) : null,
       })
       .returningAll()
@@ -81,6 +86,7 @@ export class McpTokenService {
         name: created.name,
         tokenLastFour: created.tokenLastFour,
         allowedSpaceIds,
+        canWrite,
         expiresAt: created.expiresAt,
       },
       ipAddress: opts.ipAddress,
@@ -96,7 +102,7 @@ export class McpTokenService {
     limit?: number;
   }) {
     const adminView = Boolean(opts.adminView);
-    if (adminView && !this.isWorkspaceAdmin(opts.user)) {
+    if (adminView && !isWorkspaceAdmin(opts.user)) {
       throw new ForbiddenException();
     }
 
@@ -110,6 +116,7 @@ export class McpTokenService {
         'mcpAccessTokens.creatorId',
         'mcpAccessTokens.workspaceId',
         'mcpAccessTokens.allowedSpaceIds',
+        'mcpAccessTokens.canWrite',
         'mcpAccessTokens.expiresAt',
         'mcpAccessTokens.lastUsedAt',
         'mcpAccessTokens.tokenLastFour',
@@ -137,6 +144,7 @@ export class McpTokenService {
         creatorId: row.creatorId,
         workspaceId: row.workspaceId,
         allowedSpaceIds: this.parseAllowedSpaceIds(row.allowedSpaceIds),
+        canWrite: row.canWrite,
         expiresAt: row.expiresAt,
         lastUsedAt: row.lastUsedAt,
         tokenLastFour: row.tokenLastFour,
@@ -158,6 +166,64 @@ export class McpTokenService {
     };
   }
 
+  /**
+   * Write access makes a token act as its creator, so only the creator can
+   * grant it, and only while they are a workspace admin. Any workspace admin
+   * can take it away.
+   */
+  async setWriteAccess(opts: {
+    tokenId: string;
+    canWrite: boolean;
+    user: User;
+    workspace: Workspace;
+    ipAddress?: string;
+  }): Promise<McpSafeToken> {
+    this.assertMcpCanBeManaged(opts.workspace);
+
+    const token = await this.db
+      .selectFrom('mcpAccessTokens')
+      .selectAll()
+      .where('id', '=', opts.tokenId)
+      .where('workspaceId', '=', opts.workspace.id)
+      .where('deletedAt', 'is', null)
+      .where('revokedAt', 'is', null)
+      .executeTakeFirst();
+
+    if (!token) {
+      throw new NotFoundException('MCP token not found');
+    }
+
+    const isCreator = token.creatorId === opts.user.id;
+    if (!isCreator && (opts.canWrite || !isWorkspaceAdmin(opts.user))) {
+      throw new ForbiddenException();
+    }
+    if (opts.canWrite) this.assertCanGrantWrite(opts.user);
+
+    const updated = await this.db
+      .updateTable('mcpAccessTokens')
+      .set({ canWrite: opts.canWrite, updatedAt: new Date() })
+      .where('id', '=', token.id)
+      .where('workspaceId', '=', opts.workspace.id)
+      .returningAll()
+      .executeTakeFirstOrThrow();
+
+    await this.auditService.log({
+      workspaceId: opts.workspace.id,
+      actorId: opts.user.id,
+      actorType: 'user',
+      event: AuditEvent.MCP_TOKEN_UPDATED,
+      resourceType: AuditResource.MCP_TOKEN,
+      resourceId: token.id,
+      metadata: {
+        tokenLastFour: token.tokenLastFour,
+        canWrite: opts.canWrite,
+      },
+      ipAddress: opts.ipAddress,
+    });
+
+    return this.toSafeToken(updated);
+  }
+
   async revokeToken(opts: {
     tokenId: string;
     user: User;
@@ -176,7 +242,7 @@ export class McpTokenService {
       throw new NotFoundException('MCP token not found');
     }
 
-    if (token.creatorId !== opts.user.id && !this.isWorkspaceAdmin(opts.user)) {
+    if (token.creatorId !== opts.user.id && !isWorkspaceAdmin(opts.user)) {
       throw new ForbiddenException();
     }
 
@@ -252,10 +318,19 @@ export class McpTokenService {
       creatorId: token.creatorId,
       workspaceId: token.workspaceId,
       allowedSpaceIds: this.parseAllowedSpaceIds(token.allowedSpaceIds),
+      canWrite: token.canWrite,
       expiresAt: token.expiresAt,
       lastUsedAt: token.lastUsedAt,
       createdAt: token.createdAt,
     };
+  }
+
+  private assertCanGrantWrite(user: User): void {
+    if (!isWorkspaceAdmin(user)) {
+      throw new ForbiddenException(
+        'Only workspace admins can allow editing for MCP tokens',
+      );
+    }
   }
 
   private assertMcpCanBeManaged(workspace: Workspace): void {
@@ -291,9 +366,5 @@ export class McpTokenService {
 
   private parseAllowedSpaceIds(value: unknown): string[] {
     return Array.isArray(value) ? (value as string[]) : [];
-  }
-
-  private isWorkspaceAdmin(user: User): boolean {
-    return user.role === UserRole.OWNER || user.role === UserRole.ADMIN;
   }
 }

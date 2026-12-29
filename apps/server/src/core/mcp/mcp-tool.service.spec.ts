@@ -83,8 +83,15 @@ describe('McpToolService', () => {
     };
     const pageAccessService = {
       validateCanView: jest.fn().mockResolvedValue(undefined),
+      validateCanEdit: jest.fn().mockResolvedValue({ hasRestriction: false }),
+    };
+    const spaceAbility = {
+      createForUser: jest.fn().mockResolvedValue({ cannot: () => false }),
     };
     const pageService = {
+      create: jest.fn().mockResolvedValue({ id: 'new-page' }),
+      update: jest.fn().mockResolvedValue({ id: 'page-1' }),
+      removePage: jest.fn().mockResolvedValue(undefined),
       getSidebarPages: jest.fn().mockResolvedValue({
         items: [
           {
@@ -132,6 +139,7 @@ describe('McpToolService', () => {
       serializer,
       overrides.auditService ?? (auditService as never),
       overrides.environmentService ?? (environmentService as never),
+      overrides.spaceAbility ?? (spaceAbility as never),
     );
 
     return {
@@ -305,7 +313,180 @@ describe('McpToolService', () => {
     expect(result.structuredContent.token).toEqual({
       name: 'Job agent',
       allowedSpaceIds: ['space-1'],
+      canWrite: false,
     });
     expect(JSON.stringify(result.structuredContent)).not.toContain('token-1');
+  });
+
+  it('resolves a slug id to the page UUID when listing child pages', async () => {
+    const { service, pageService } = makeService();
+
+    await service.listChildPages({ pageId: 'abc123' }, context);
+
+    expect(pageService.getSidebarPages).toHaveBeenCalledWith(
+      'space-1',
+      { limit: 10 },
+      'page-1',
+      'user-1',
+      false,
+    );
+  });
+
+  describe('write tools', () => {
+    const writeContext = {
+      ...context,
+      user: { ...context.user, role: 'admin' },
+      token: { ...context.token, canWrite: true },
+    } as any;
+
+    it.each([
+      ['a read-only token', { ...writeContext, token: context.token }],
+      [
+        'a write token whose owner is no longer an admin',
+        { ...writeContext, user: { ...context.user, role: 'member' } },
+      ],
+    ])('rejects every write with %s', async (_name, ctx) => {
+      const { service, pageService } = makeService();
+
+      await expect(
+        service.createPage({ title: 'New', spaceId: 'space-1' }, ctx),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.updatePage({ pageId: 'page-1', title: 'New' }, ctx),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.deletePage({ pageId: 'page-1' }, ctx),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pageService.create).not.toHaveBeenCalled();
+      expect(pageService.update).not.toHaveBeenCalled();
+      expect(pageService.removePage).not.toHaveBeenCalled();
+    });
+
+    it('creates a markdown page under a parent and audits it', async () => {
+      const { service, pageService, pageAccessService, auditService } =
+        makeService();
+
+      const result = await service.createPage(
+        { title: '[WIP] New', parentPageId: 'hiring', content: '# Hi' },
+        writeContext,
+      );
+
+      expect(pageAccessService.validateCanEdit).toHaveBeenCalled();
+      expect(pageService.create).toHaveBeenCalledWith('user-1', 'workspace-1', {
+        title: '[WIP] New',
+        icon: undefined,
+        parentPageId: 'page-1',
+        spaceId: 'space-1',
+        content: '# Hi',
+        format: 'markdown',
+      });
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({
+          event: AuditEvent.MCP_PAGE_CREATED,
+          resourceType: 'page',
+        }),
+      );
+      expect(textOf(result)).toContain('https://docmost.offercore.ru/s/hr/p/');
+    });
+
+    it('checks the space permission when creating a root page', async () => {
+      const spaceAbility = {
+        createForUser: jest.fn().mockResolvedValue({ cannot: () => true }),
+      };
+      const { service, pageService } = makeService({ spaceAbility });
+
+      await expect(
+        service.createPage({ title: 'New', spaceId: 'space-1' }, writeContext),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        service.createPage({ title: 'New' }, writeContext),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(pageService.create).not.toHaveBeenCalled();
+    });
+
+    it('requires an operation for content and passes parsed json', async () => {
+      const { service, pageService } = makeService();
+      const doc = { type: 'doc', content: [] };
+
+      await expect(
+        service.updatePage({ pageId: 'page-1' }, writeContext),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.updatePage({ pageId: 'page-1', content: 'x' }, writeContext),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      await expect(
+        service.updatePage(
+          {
+            pageId: 'page-1',
+            content: 'not json',
+            format: 'json',
+            operation: 'replace',
+          },
+          writeContext,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(pageService.update).not.toHaveBeenCalled();
+
+      await service.updatePage(
+        {
+          pageId: 'page-1',
+          content: JSON.stringify(doc),
+          format: 'json',
+          operation: 'replace',
+        },
+        writeContext,
+      );
+      expect(pageService.update).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'page-1' }),
+        expect.objectContaining({
+          content: doc,
+          format: 'json',
+          operation: 'replace',
+        }),
+        writeContext.user,
+      );
+    });
+
+    it('moves a page to trash by its UUID', async () => {
+      const { service, pageService, auditService } = makeService();
+
+      await service.deletePage({ pageId: 'abc123' }, writeContext);
+
+      expect(pageService.removePage).toHaveBeenCalledWith(
+        'page-1',
+        'user-1',
+        'workspace-1',
+      );
+      expect(auditService.log).toHaveBeenCalledWith(
+        expect.objectContaining({ event: AuditEvent.MCP_PAGE_TRASHED }),
+      );
+    });
+
+    it('does not write outside the token space scope or without edit rights', async () => {
+      const outside = {
+        ...writeContext,
+        token: { ...writeContext.token, allowedSpaceIds: ['space-9'] },
+      };
+      const { service, pageService } = makeService();
+      await expect(
+        service.deletePage({ pageId: 'page-1' }, outside),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      const denied = makeService({
+        pageAccessService: {
+          validateCanEdit: jest
+            .fn()
+            .mockRejectedValue(new ForbiddenException()),
+        },
+      });
+      await expect(
+        denied.service.updatePage(
+          { pageId: 'page-1', title: 'x' },
+          writeContext,
+        ),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      expect(pageService.removePage).not.toHaveBeenCalled();
+      expect(denied.pageService.update).not.toHaveBeenCalled();
+    });
   });
 });

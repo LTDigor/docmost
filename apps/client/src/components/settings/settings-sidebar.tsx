@@ -177,6 +177,7 @@ export default function SettingsSidebar() {
     isMember,
     isCloud: isCloud(),
     isMcpEnabled,
+    hasFeature,
   }) as DataGroup[];
 
   const menuItems = visibleGroups.map((group) => {

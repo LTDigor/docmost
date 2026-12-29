@@ -21,6 +21,7 @@ export type SettingsNavigationContext = {
   isMember: boolean;
   isCloud: boolean;
   isMcpEnabled?: boolean;
+  hasFeature?: (feature: string) => boolean;
 };
 
 export function canShowSettingsNavigationItem(
@@ -32,6 +33,10 @@ export function canShowSettingsNavigationItem(
   if (item.role === "admin" && !context.isAdmin) return false;
   if (item.role === "owner" && !context.isOwner) return false;
   if (item.requiresMcp && !context.isMcpEnabled) return false;
+  // Only admins can act on a license, so members never see locked items.
+  if (item.feature && !context.isAdmin && !context.hasFeature?.(item.feature)) {
+    return false;
+  }
   return true;
 }
 

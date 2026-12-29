@@ -124,4 +124,36 @@ describe("filterSettingsNavigationGroups", () => {
     );
     expect(accountLabels(member)).not.toContain("MCP access");
   });
+
+  it("hides license-locked items from members and keeps them for admins", () => {
+    const labels = (context: SettingsNavigationContext) =>
+      filterSettingsNavigationGroups(groupedData, context).flatMap((group) =>
+        group.items.map((item) => item.label),
+      );
+    const member = {
+      isAdmin: false,
+      isOwner: false,
+      isMember: true,
+      isCloud: false,
+    };
+    const owner = {
+      ...member,
+      isAdmin: true,
+      isOwner: true,
+      isMember: false,
+    };
+
+    expect(labels({ ...member, hasFeature: () => false })).not.toContain(
+      "API keys",
+    );
+    expect(labels({ ...member, hasFeature: () => true })).toContain("API keys");
+    expect(labels({ ...owner, hasFeature: () => false })).toEqual(
+      expect.arrayContaining([
+        "API keys",
+        "API management",
+        "Verified pages",
+        "Audit log",
+      ]),
+    );
+  });
 });

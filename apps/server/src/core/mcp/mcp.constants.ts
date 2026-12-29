@@ -9,4 +9,10 @@ export const MCP_READONLY_TOOL_NAMES = [
   'get_mcp_context',
 ] as const;
 
+export const MCP_WRITE_TOOL_NAMES = [
+  'create_page',
+  'update_page',
+  'delete_page',
+] as const;
+
 export type McpReadonlyToolName = (typeof MCP_READONLY_TOOL_NAMES)[number];

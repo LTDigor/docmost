@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import * as z from 'zod/v4';
+import { canWriteWithToken } from './mcp-permissions';
 import { McpToolService } from './mcp-tool.service';
 import { McpRequestContext } from './mcp.types';
 
@@ -10,6 +11,8 @@ const readOnlyAnnotations = {
   idempotentHint: true,
 };
 
+const contentFormat = z.enum(['markdown', 'json', 'html']);
+
 @Injectable()
 export class McpServerFactory {
   constructor(private readonly toolService: McpToolService) {}
@@ -17,7 +20,7 @@ export class McpServerFactory {
   createServer(context: McpRequestContext): McpServer {
     const server = new McpServer({
       name: 'docmost-knowledge-source',
-      version: '0.1.0',
+      version: '0.2.0',
     });
 
     server.registerTool(
@@ -101,6 +104,90 @@ export class McpServerFactory {
       () => this.toolService.getContext(context),
     );
 
+    if (canWriteWithToken(context)) {
+      this.registerWriteTools(server, context);
+    }
+
     return server;
+  }
+
+  private registerWriteTools(
+    server: McpServer,
+    context: McpRequestContext,
+  ): void {
+    server.registerTool(
+      'create_page',
+      {
+        title: 'Create page',
+        description:
+          'Create a Docmost page. Pass parentPageId to nest it under a page, or spaceId to create it at the root of a space.',
+        inputSchema: {
+          title: z.string().trim().min(1),
+          parentPageId: z.string().min(1).optional(),
+          spaceId: z.string().uuid().optional(),
+          icon: z.string().min(1).optional().describe('A single emoji.'),
+          content: z.string().min(1).optional(),
+          format: contentFormat
+            .optional()
+            .describe(
+              'Content format, markdown by default. For json pass a serialized ProseMirror document.',
+            ),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+        },
+      },
+      (input) => this.toolService.createPage(input, context),
+    );
+
+    server.registerTool(
+      'update_page',
+      {
+        title: 'Update page',
+        description:
+          'Change the title, icon or content of a Docmost page. Replacing content with markdown can drop Docmost-specific blocks; use append, prepend or json to keep them.',
+        inputSchema: {
+          pageId: z.string().min(1),
+          title: z.string().trim().min(1).optional(),
+          icon: z.string().min(1).optional().describe('A single emoji.'),
+          content: z.string().min(1).optional(),
+          operation: z
+            .enum(['append', 'prepend', 'replace'])
+            .optional()
+            .describe('Required when content is passed.'),
+          format: contentFormat
+            .optional()
+            .describe(
+              'Content format, markdown by default. For json pass a serialized ProseMirror document.',
+            ),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: false,
+        },
+      },
+      (input) => this.toolService.updatePage(input, context),
+    );
+
+    server.registerTool(
+      'delete_page',
+      {
+        title: 'Move page to trash',
+        description:
+          'Move a Docmost page and all of its child pages to the trash. They can be restored from the trash in Docmost.',
+        inputSchema: {
+          pageId: z.string().min(1),
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: true,
+          idempotentHint: true,
+        },
+      },
+      (input) => this.toolService.deletePage(input, context),
+    );
   }
 }

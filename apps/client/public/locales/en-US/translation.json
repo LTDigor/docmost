@@ -1093,5 +1093,12 @@
   "MCP tokens": "MCP tokens",
   "Create MCP token": "Create MCP token",
   "Client auth header": "Client auth header",
-  "Read-only tools": "Read-only tools"
+  "Read-only tools": "Read-only tools",
+  "Allow editing": "Allow editing",
+  "Make read-only": "Make read-only",
+  "Read-only": "Read-only",
+  "The token can create and edit pages and move them to trash on your behalf.": "The token can create and edit pages and move them to trash on your behalf.",
+  "This token can now edit pages": "This token can now edit pages",
+  "This token is now read-only": "This token is now read-only",
+  "MCP tokens are read-only by default and only work with the /mcp endpoint.": "MCP tokens are read-only by default and only work with the /mcp endpoint."
 }

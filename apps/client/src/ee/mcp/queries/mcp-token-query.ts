@@ -13,12 +13,14 @@ import {
   IMcpConfig,
   IMcpToken,
   IRevokeMcpTokenRequest,
+  IUpdateMcpTokenRequest,
 } from "@/ee/mcp/types/mcp-token.types";
 import {
   createMcpToken,
   getMcpConfig,
   getMcpTokens,
   revokeMcpToken,
+  updateMcpToken,
 } from "@/ee/mcp/services/mcp-token-service";
 
 export function useGetMcpTokensQuery(
@@ -51,6 +53,30 @@ export function useCreateMcpTokenMutation() {
         message: t("{{credential}} created successfully", {
           credential: t("MCP token"),
         }),
+      });
+      queryClient.invalidateQueries({
+        predicate: (item) =>
+          ["mcp-token-list"].includes(item.queryKey[0] as string),
+      });
+    },
+    onError: (error) => {
+      const errorMessage = error["response"]?.data?.message;
+      notifications.show({ message: errorMessage, color: "red" });
+    },
+  });
+}
+
+export function useUpdateMcpTokenMutation() {
+  const queryClient = useQueryClient();
+  const { t } = useTranslation();
+
+  return useMutation<IMcpToken, Error, IUpdateMcpTokenRequest>({
+    mutationFn: updateMcpToken,
+    onSuccess: (token) => {
+      notifications.show({
+        message: token.canWrite
+          ? t("This token can now edit pages")
+          : t("This token is now read-only"),
       });
       queryClient.invalidateQueries({
         predicate: (item) =>

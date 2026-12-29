@@ -6,6 +6,7 @@ import {
   MultiSelect,
   Select,
   Stack,
+  Switch,
   TextInput,
 } from "@mantine/core";
 import { useForm } from "@mantine/form";
@@ -13,6 +14,7 @@ import { IconCalendar } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { z } from "zod/v4";
 import { zod4Resolver } from "mantine-form-zod-resolver";
+import useUserRole from "@/hooks/use-user-role";
 import { useGetSpacesQuery } from "@/features/space/queries/space-query";
 import { IMcpToken } from "@/ee/mcp/types/mcp-token.types";
 import { useCreateMcpTokenMutation } from "@/ee/mcp/queries/mcp-token-query";
@@ -33,6 +35,7 @@ const formSchema = z.object({
   name: z.string().min(1, "Name is required"),
   expiresAt: z.string().optional(),
   allowedSpaceIds: z.array(z.string()).optional(),
+  canWrite: z.boolean().optional(),
 });
 type FormValues = z.infer<typeof formSchema>;
 
@@ -43,6 +46,7 @@ export function CreateMcpTokenModal({
 }: CreateMcpTokenModalProps) {
   const { t, i18n } = useTranslation();
   const [expirationOption, setExpirationOption] = useState<string>("30");
+  const { isAdmin } = useUserRole();
   const createMutation = useCreateMcpTokenMutation();
   const { data: spaces } = useGetSpacesQuery({ limit: 100 });
 
@@ -52,6 +56,7 @@ export function CreateMcpTokenModal({
       name: "",
       expiresAt: "",
       allowedSpaceIds: [],
+      canWrite: false,
     },
   });
 
@@ -91,6 +96,7 @@ export function CreateMcpTokenModal({
       allowedSpaceIds: values.allowedSpaceIds?.length
         ? values.allowedSpaceIds
         : undefined,
+      canWrite: isAdmin && values.canWrite ? true : undefined,
     });
     onSuccess(token);
     form.reset();
@@ -151,6 +157,16 @@ export function CreateMcpTokenModal({
                 {...form.getInputProps("expiresAt")}
               />
             </Suspense>
+          )}
+
+          {isAdmin && (
+            <Switch
+              label={t("Allow editing")}
+              description={t(
+                "The token can create and edit pages and move them to trash on your behalf.",
+              )}
+              {...form.getInputProps("canWrite", { type: "checkbox" })}
+            />
           )}
 
           <Group justify="flex-end" mt="md">

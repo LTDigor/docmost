@@ -1,5 +1,5 @@
-import { ActionIcon, Group, Menu, Table, Text } from "@mantine/core";
-import { IconDots, IconTrash } from "@tabler/icons-react";
+import { ActionIcon, Badge, Group, Menu, Table, Text } from "@mantine/core";
+import { IconDots, IconEye, IconPencil, IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import React from "react";
 import NoTableResults from "@/components/common/no-table-results";
@@ -11,12 +11,16 @@ type McpTokenTableProps = {
   tokens: IMcpToken[];
   showUserColumn?: boolean;
   onRevoke?: (token: IMcpToken) => void;
+  canAllowEditing?: (token: IMcpToken) => boolean;
+  onChangeWriteAccess?: (token: IMcpToken, canWrite: boolean) => void;
 };
 
 export function McpTokenTable({
   tokens,
   showUserColumn = false,
   onRevoke,
+  canAllowEditing,
+  onChangeWriteAccess,
 }: McpTokenTableProps) {
   const { t } = useTranslation();
   const locale = useDateFnsLocale();
@@ -38,6 +42,7 @@ export function McpTokenTable({
           <Table.Tr>
             <Table.Th>{t("Name")}</Table.Th>
             {showUserColumn && <Table.Th>{t("User")}</Table.Th>}
+            <Table.Th>{t("Access")}</Table.Th>
             <Table.Th>{t("Scope")}</Table.Th>
             <Table.Th>{t("Last used")}</Table.Th>
             <Table.Th>{t("Expires")}</Table.Th>
@@ -75,6 +80,15 @@ export function McpTokenTable({
                     )}
                   </Table.Td>
                 )}
+
+                <Table.Td>
+                  <Badge
+                    variant="light"
+                    color={token.canWrite ? "orange" : "gray"}
+                  >
+                    {token.canWrite ? t("Can edit") : t("Read-only")}
+                  </Badge>
+                </Table.Td>
 
                 <Table.Td>
                   <Text fz="sm" style={{ whiteSpace: "nowrap" }}>
@@ -118,6 +132,24 @@ export function McpTokenTable({
                       </ActionIcon>
                     </Menu.Target>
                     <Menu.Dropdown>
+                      {onChangeWriteAccess && token.canWrite && (
+                        <Menu.Item
+                          leftSection={<IconEye size={16} />}
+                          onClick={() => onChangeWriteAccess(token, false)}
+                        >
+                          {t("Make read-only")}
+                        </Menu.Item>
+                      )}
+                      {onChangeWriteAccess &&
+                        !token.canWrite &&
+                        canAllowEditing?.(token) && (
+                          <Menu.Item
+                            leftSection={<IconPencil size={16} />}
+                            onClick={() => onChangeWriteAccess(token, true)}
+                          >
+                            {t("Allow editing")}
+                          </Menu.Item>
+                        )}
                       {onRevoke && (
                         <Menu.Item
                           leftSection={<IconTrash size={16} />}
@@ -133,7 +165,7 @@ export function McpTokenTable({
               </Table.Tr>
             ))
           ) : (
-            <NoTableResults colSpan={showUserColumn ? 7 : 6} />
+            <NoTableResults colSpan={showUserColumn ? 8 : 7} />
           )}
         </Table.Tbody>
       </Table>

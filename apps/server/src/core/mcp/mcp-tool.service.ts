@@ -11,9 +11,22 @@ import { PageAccessService } from '../page/page-access/page-access.service';
 import { PageService } from '../page/services/page.service';
 import { SpaceMemberRepo } from '@docmost/db/repos/space/space-member.repo';
 import { SpaceRepo } from '@docmost/db/repos/space/space.repo';
-import { AuditEvent, AuditResource } from '../../common/events/audit-events';
+import {
+  AuditEvent,
+  AuditEventType,
+  AuditResource,
+} from '../../common/events/audit-events';
+import { Page } from '@docmost/db/types/entity.types';
 import { EnvironmentService } from '../../integrations/environment/environment.service';
+import SpaceAbilityFactory from '../casl/abilities/space-ability.factory';
+import {
+  SpaceCaslAction,
+  SpaceCaslSubject,
+} from '../casl/interfaces/space-ability.type';
+import { ContentFormat, CreatePageDto } from '../page/dto/create-page.dto';
+import { ContentOperation } from '../page/dto/update-page.dto';
 import { McpAuditService } from './mcp-audit.service';
+import { canWriteWithToken } from './mcp-permissions';
 import { McpTextSerializer } from './mcp-text-serializer';
 import { McpRequestContext } from './mcp.types';
 
@@ -29,6 +42,7 @@ export class McpToolService {
     private readonly serializer: McpTextSerializer,
     private readonly auditService: McpAuditService,
     private readonly environmentService: EnvironmentService,
+    private readonly spaceAbility: SpaceAbilityFactory,
   ) {}
 
   async searchPages(
@@ -262,6 +276,8 @@ export class McpToolService {
       this.assertTokenSpaceScope(page.spaceId, context);
       await this.pageAccessService.validateCanView(page, context.user);
       spaceId = page.spaceId;
+      // The input can be a slug id, the sidebar query needs the page UUID.
+      parentPageId = page.id;
     } else {
       await this.assertVisibleSpace(spaceId, context);
     }
@@ -294,9 +310,150 @@ export class McpToolService {
     );
   }
 
+  async createPage(
+    input: {
+      title: string;
+      parentPageId?: string;
+      spaceId?: string;
+      icon?: string;
+      content?: string;
+      format?: ContentFormat;
+    },
+    context: McpRequestContext,
+  ): Promise<CallToolResult> {
+    this.assertCanWrite(context);
+
+    let spaceId = input.spaceId;
+    let parentPageId: string | undefined;
+
+    if (input.parentPageId) {
+      const parent = await this.findEditablePage(input.parentPageId, context);
+      if (spaceId && spaceId !== parent.spaceId) {
+        throw new BadRequestException(
+          'spaceId does not match the space of the parent page',
+        );
+      }
+      spaceId = parent.spaceId;
+      parentPageId = parent.id;
+    } else {
+      if (!spaceId) {
+        throw new BadRequestException(
+          'Either parentPageId or spaceId is required',
+        );
+      }
+      await this.assertVisibleSpace(spaceId, context);
+      const ability = await this.spaceAbility.createForUser(
+        context.user,
+        spaceId,
+      );
+      if (ability.cannot(SpaceCaslAction.Create, SpaceCaslSubject.Page)) {
+        throw new ForbiddenException('No permission to create pages here');
+      }
+    }
+
+    const dto: CreatePageDto = {
+      title: input.title,
+      icon: input.icon,
+      parentPageId,
+      spaceId,
+      ...this.parseContent(input.content, input.format),
+    };
+    const created = await this.pageService.create(
+      context.user.id,
+      context.workspace.id,
+      dto,
+    );
+
+    return this.pageWriteResult(
+      'create_page',
+      AuditEvent.MCP_PAGE_CREATED,
+      'Page created',
+      created.id,
+      context,
+    );
+  }
+
+  async updatePage(
+    input: {
+      pageId: string;
+      title?: string;
+      icon?: string;
+      content?: string;
+      operation?: ContentOperation;
+      format?: ContentFormat;
+    },
+    context: McpRequestContext,
+  ): Promise<CallToolResult> {
+    this.assertCanWrite(context);
+
+    if (!input.title && !input.icon && !input.content) {
+      throw new BadRequestException(
+        'Pass at least one of title, icon or content',
+      );
+    }
+    if (input.content && !input.operation) {
+      throw new BadRequestException(
+        'operation is required when content is passed',
+      );
+    }
+
+    const page = await this.findEditablePage(input.pageId, context);
+    const content = this.parseContent(input.content, input.format);
+
+    await this.pageService.update(
+      page,
+      {
+        pageId: page.id,
+        title: input.title,
+        icon: input.icon,
+        ...content,
+        ...(input.content ? { operation: input.operation } : {}),
+      },
+      context.user,
+    );
+
+    return this.pageWriteResult(
+      'update_page',
+      AuditEvent.MCP_PAGE_UPDATED,
+      'Page updated',
+      page.id,
+      context,
+      input.content ? { operation: input.operation } : undefined,
+    );
+  }
+
+  async deletePage(
+    input: { pageId: string },
+    context: McpRequestContext,
+  ): Promise<CallToolResult> {
+    this.assertCanWrite(context);
+
+    const page = await this.findEditablePage(input.pageId, context);
+    await this.pageService.removePage(
+      page.id,
+      context.user.id,
+      context.workspace.id,
+    );
+
+    await this.logPageWrite(
+      'delete_page',
+      AuditEvent.MCP_PAGE_TRASHED,
+      page,
+      context,
+      { title: page.title },
+    );
+
+    return this.result(
+      `Page moved to trash: ${page.title}\nChild pages were moved with it. Restore it from the trash in Docmost.`,
+      { page: { pageId: page.id, title: page.title, trashed: true } },
+    );
+  }
+
   getContext(context: McpRequestContext): CallToolResult {
     return this.result(
-      `Workspace: ${context.workspace.name}\nUser: ${context.user.name}\nToken: ${context.token.name}`,
+      `Workspace: ${context.workspace.name}\nUser: ${context.user.name}\nToken: ${context.token.name}\nAccess: ${
+        canWriteWithToken(context) ? 'read and write' : 'read-only'
+      }`,
       {
         workspace: {
           id: context.workspace.id,
@@ -309,6 +466,7 @@ export class McpToolService {
         token: {
           name: context.token.name,
           allowedSpaceIds: context.token.allowedSpaceIds,
+          canWrite: canWriteWithToken(context),
         },
       },
     );
@@ -417,6 +575,96 @@ export class McpToolService {
     this.assertTokenSpaceScope(page.spaceId, context);
     await this.pageAccessService.validateCanView(page, context.user);
     return page;
+  }
+
+  private assertCanWrite(context: McpRequestContext): void {
+    if (!canWriteWithToken(context)) {
+      throw new ForbiddenException('MCP token is read-only');
+    }
+  }
+
+  private async findEditablePage(
+    pageId: string,
+    context: McpRequestContext,
+  ): Promise<Page> {
+    const page = await this.pageRepo.findById(pageId);
+
+    if (!page || page.deletedAt || page.workspaceId !== context.workspace.id) {
+      throw new NotFoundException('Page not found');
+    }
+
+    this.assertTokenSpaceScope(page.spaceId, context);
+    await this.pageAccessService.validateCanEdit(page, context.user);
+    return page;
+  }
+
+  private parseContent(
+    content?: string,
+    format: ContentFormat = 'markdown',
+  ): { content?: string | object; format?: ContentFormat } {
+    if (!content) return {};
+    if (format !== 'json') return { content, format };
+
+    try {
+      const parsed = JSON.parse(content);
+      if (parsed && typeof parsed === 'object') {
+        return { content: parsed, format };
+      }
+    } catch {
+      // handled below
+    }
+    throw new BadRequestException(
+      'content must be a serialized ProseMirror document when format is json',
+    );
+  }
+
+  private async pageWriteResult(
+    tool: string,
+    event: AuditEventType,
+    message: string,
+    pageId: string,
+    context: McpRequestContext,
+    metadata?: Record<string, any>,
+  ): Promise<CallToolResult> {
+    const page = await this.pageRepo.findById(pageId, { includeSpace: true });
+    const sourceUrl = this.serializer.buildPageUrl(page as any);
+
+    await this.logPageWrite(tool, event, page, context, {
+      sourceUrl,
+      ...metadata,
+    });
+
+    return this.result(`${message}: ${page.title}\n${sourceUrl}`, {
+      page: {
+        pageId: page.id,
+        title: page.title,
+        icon: page.icon,
+        parentPageId: page.parentPageId,
+        spaceId: page.spaceId,
+        sourceUrl,
+        updatedAt: page.updatedAt,
+      },
+    });
+  }
+
+  private async logPageWrite(
+    tool: string,
+    event: AuditEventType,
+    page: Page,
+    context: McpRequestContext,
+    metadata: Record<string, any>,
+  ): Promise<void> {
+    await this.auditService.log({
+      workspaceId: context.workspace.id,
+      actorId: context.token.id,
+      actorType: 'mcp_token',
+      event,
+      resourceType: AuditResource.PAGE,
+      resourceId: page.id,
+      spaceId: page.spaceId,
+      metadata: { tool, userId: context.user.id, ...metadata },
+      ipAddress: context.ipAddress,
+    });
   }
 
   private async assertVisibleSpace(

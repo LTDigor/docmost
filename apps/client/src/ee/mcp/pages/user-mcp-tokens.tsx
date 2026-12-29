@@ -89,7 +89,7 @@ export default function UserMcpTokens() {
             {t("Client auth header")}
           </Text>
           <TextInput
-            value="Authorization: Bearer *** token>"
+            value="Authorization: Bearer <MCP token>"
             readOnly
             style={{ flex: 1 }}
           />

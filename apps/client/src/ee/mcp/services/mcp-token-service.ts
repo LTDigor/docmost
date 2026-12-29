@@ -5,6 +5,7 @@ import {
   IMcpConfig,
   IMcpToken,
   IRevokeMcpTokenRequest,
+  IUpdateMcpTokenRequest,
 } from "@/ee/mcp/types/mcp-token.types";
 
 export async function getMcpTokens(
@@ -23,6 +24,13 @@ export async function createMcpToken(
   data: ICreateMcpTokenRequest,
 ): Promise<IMcpToken> {
   const req = await api.post<IMcpToken>("/mcp-tokens/create", data);
+  return req.data;
+}
+
+export async function updateMcpToken(
+  data: IUpdateMcpTokenRequest,
+): Promise<IMcpToken> {
+  const req = await api.post<IMcpToken>("/mcp-tokens/update", data);
   return req.data;
 }
 

@@ -17,6 +17,7 @@ import {
   CreateMcpTokenDto,
   ListMcpTokensDto,
   RevokeMcpTokenDto,
+  UpdateMcpTokenDto,
 } from './dto/mcp-token.dto';
 import { McpTokenService } from './mcp-token.service';
 
@@ -69,6 +70,24 @@ export class McpTokenController {
       name: dto.name,
       expiresAt: dto.expiresAt,
       allowedSpaceIds: dto.allowedSpaceIds,
+      canWrite: dto.canWrite,
+      user,
+      workspace,
+      ipAddress: (req.raw as any).ip || req.ip,
+    });
+  }
+
+  @HttpCode(HttpStatus.OK)
+  @Post('update')
+  update(
+    @Body() dto: UpdateMcpTokenDto,
+    @AuthUser() user: User,
+    @AuthWorkspace() workspace: Workspace,
+    @Req() req: FastifyRequest,
+  ) {
+    return this.tokenService.setWriteAccess({
+      tokenId: dto.tokenId,
+      canWrite: dto.canWrite,
       user,
       workspace,
       ipAddress: (req.raw as any).ip || req.ip,
