@@ -2,10 +2,14 @@ import { useState } from "react";
 import { Alert, Button, Group, Stack, Text } from "@mantine/core";
 import { IconInfoCircle, IconPlus } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { useAtom } from "jotai";
+import { currentUserAtom } from "@/features/user/atoms/current-user-atom.ts";
+import useUserRole from "@/hooks/use-user-role";
 import { IMcpToken } from "@/ee/mcp/types/mcp-token.types";
 import {
   useGetMcpTokensQuery,
   useMcpConfigQuery,
+  useUpdateMcpTokenMutation,
 } from "@/ee/mcp/queries/mcp-token-query";
 import { McpTokenTable } from "@/ee/mcp/components/mcp-token-table";
 import { CreateMcpTokenModal } from "@/ee/mcp/components/create-mcp-token-modal";
@@ -28,6 +32,9 @@ export function McpTokenManager({
   const [selectedToken, setSelectedToken] = useState<IMcpToken | null>(null);
   const { data } = useGetMcpTokensQuery({ adminView });
   const { data: config } = useMcpConfigQuery();
+  const updateMutation = useUpdateMcpTokenMutation();
+  const [currentUser] = useAtom(currentUserAtom);
+  const { isAdmin } = useUserRole();
 
   const canCreate =
     !disabled && config?.serverEnabled && config?.workspaceEnabled;
@@ -51,7 +58,9 @@ export function McpTokenManager({
 
       <Group justify="space-between">
         <Text size="sm" c="dimmed">
-          {t("MCP tokens are read-only and only work with the /mcp endpoint.")}
+          {t(
+            "MCP tokens are read-only by default and only work with the /mcp endpoint.",
+          )}
         </Text>
         <Button
           leftSection={<IconPlus size={16} />}
@@ -66,6 +75,12 @@ export function McpTokenManager({
         tokens={data?.items || []}
         showUserColumn={adminView}
         onRevoke={handleRevoke}
+        canAllowEditing={(token) =>
+          isAdmin && token.creatorId === currentUser?.user?.id
+        }
+        onChangeWriteAccess={(token, canWrite) =>
+          updateMutation.mutate({ tokenId: token.id, canWrite })
+        }
       />
 
       <CreateMcpTokenModal

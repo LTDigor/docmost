@@ -44,6 +44,7 @@ export interface ApiKeys {
 
 export interface McpAccessTokens {
   allowedSpaceIds: Json | null;
+  canWrite: Generated<boolean>;
   createdAt: Generated<Timestamp>;
   creatorId: string;
   deletedAt: Timestamp | null;

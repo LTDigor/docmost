@@ -8,6 +8,7 @@ export interface IMcpToken {
   creatorId: string;
   workspaceId: string;
   allowedSpaceIds: string[];
+  canWrite: boolean;
   expiresAt: string | null;
   lastUsedAt: string | null;
   createdAt: string;
@@ -18,6 +19,12 @@ export interface ICreateMcpTokenRequest {
   name: string;
   expiresAt?: string;
   allowedSpaceIds?: string[];
+  canWrite?: boolean;
+}
+
+export interface IUpdateMcpTokenRequest {
+  tokenId: string;
+  canWrite: boolean;
 }
 
 export interface IRevokeMcpTokenRequest {

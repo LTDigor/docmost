@@ -25,10 +25,14 @@ export const AuditEvent = {
 
   // MCP
   MCP_TOKEN_CREATED: 'mcp.token_created',
+  MCP_TOKEN_UPDATED: 'mcp.token_updated',
   MCP_TOKEN_REVOKED: 'mcp.token_revoked',
   MCP_SEARCH: 'mcp.search',
   MCP_PAGE_READ: 'mcp.page_read',
   MCP_CONTEXT_READ: 'mcp.context_read',
+  MCP_PAGE_CREATED: 'mcp.page_created',
+  MCP_PAGE_UPDATED: 'mcp.page_updated',
+  MCP_PAGE_TRASHED: 'mcp.page_trashed',
   MCP_AUTH_FAILED: 'mcp.auth_failed',
   MCP_RATE_LIMITED: 'mcp.rate_limited',
 

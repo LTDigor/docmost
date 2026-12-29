@@ -40,7 +40,8 @@ export class McpAuditService {
           resourceId: payload.resourceId ?? null,
           spaceId: payload.spaceId ?? null,
           metadata: payload.metadata ?? null,
-          ipAddress: payload.ipAddress ?? null,
+          // The column is inet, an empty string would reject the whole row.
+          ipAddress: payload.ipAddress || null,
         })
         .execute();
     } catch (err) {

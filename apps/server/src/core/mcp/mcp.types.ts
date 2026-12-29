@@ -8,6 +8,7 @@ export type McpAccessTokenRecord = {
   creatorId: string;
   workspaceId: string;
   allowedSpaceIds: string[];
+  canWrite: boolean;
   expiresAt: Date | null;
   lastUsedAt: Date | null;
   revokedAt: Date | null;
@@ -32,6 +33,7 @@ export type McpSafeToken = {
   creatorId: string;
   workspaceId: string;
   allowedSpaceIds: string[];
+  canWrite: boolean;
   expiresAt: Date | string | null;
   lastUsedAt: Date | string | null;
   createdAt: Date | string;
