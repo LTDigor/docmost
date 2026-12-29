@@ -32,6 +32,7 @@ export const AuditEvent = {
   MCP_CONTEXT_READ: 'mcp.context_read',
   MCP_PAGE_CREATED: 'mcp.page_created',
   MCP_PAGE_UPDATED: 'mcp.page_updated',
+  MCP_PAGE_MOVED: 'mcp.page_moved',
   MCP_PAGE_TRASHED: 'mcp.page_trashed',
   MCP_AUTH_FAILED: 'mcp.auth_failed',
   MCP_RATE_LIMITED: 'mcp.rate_limited',

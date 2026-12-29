@@ -182,12 +182,14 @@ export class McpToolService {
   }
 
   async getPage(
-    input: { pageId: string },
+    input: { pageId: string; format?: 'markdown' | 'json' },
     context: McpRequestContext,
   ): Promise<CallToolResult> {
+    const asJson = input.format === 'json';
     const page = await this.pageRepo.findById(input.pageId, {
       includeContent: true,
       includeSpace: true,
+      includeYdoc: asJson,
     });
 
     if (!page || page.deletedAt || page.workspaceId !== context.workspace.id) {
@@ -198,9 +200,9 @@ export class McpToolService {
     await this.pageAccessService.validateCanView(page, context.user);
 
     const sourceUrl = this.serializer.buildPageUrl(page as any);
-    const markdown = this.serializer.truncateForMcp(
-      this.serializer.serializePageContent((page as any).content),
-    );
+    const jsonResult = asJson
+      ? this.jsonPageResult(page, sourceUrl)
+      : undefined;
 
     await this.auditService.log({
       workspaceId: context.workspace.id,
@@ -213,9 +215,16 @@ export class McpToolService {
       metadata: {
         tool: 'get_page',
         sourceUrl,
+        ...(asJson ? { format: 'json' } : {}),
       },
       ipAddress: context.ipAddress,
     });
+
+    if (jsonResult) return jsonResult;
+
+    const markdown = this.serializer.truncateForMcp(
+      this.serializer.serializePageContent((page as any).content),
+    );
 
     return this.result(
       `# ${page.title}\n\nSource: ${sourceUrl}\n\n${markdown}`,
@@ -381,6 +390,7 @@ export class McpToolService {
       content?: string;
       operation?: ContentOperation;
       format?: ContentFormat;
+      revision?: string;
     },
     context: McpRequestContext,
   ): Promise<CallToolResult> {
@@ -397,8 +407,25 @@ export class McpToolService {
       );
     }
 
+    if (input.revision && !input.content) {
+      throw new BadRequestException('revision is only used with content');
+    }
+
     const page = await this.findEditablePage(input.pageId, context);
     const content = this.parseContent(input.content, input.format);
+    const checkRevision = Boolean(input.revision);
+
+    if (checkRevision) {
+      // Goes first, so a conflict leaves the title and icon untouched too.
+      await this.pageService.updatePageContent(
+        page.id,
+        content.content,
+        input.operation,
+        content.format,
+        context.user,
+        input.revision,
+      );
+    }
 
     await this.pageService.update(
       page,
@@ -406,8 +433,10 @@ export class McpToolService {
         pageId: page.id,
         title: input.title,
         icon: input.icon,
-        ...content,
-        ...(input.content ? { operation: input.operation } : {}),
+        ...(checkRevision ? {} : content),
+        ...(input.content && !checkRevision
+          ? { operation: input.operation }
+          : {}),
       },
       context.user,
     );
@@ -419,6 +448,78 @@ export class McpToolService {
       page.id,
       context,
       input.content ? { operation: input.operation } : undefined,
+    );
+  }
+
+  async movePage(
+    input: {
+      pageId: string;
+      afterPageId?: string;
+      beforePageId?: string;
+      parentPageId?: string;
+    },
+    context: McpRequestContext,
+  ): Promise<CallToolResult> {
+    this.assertCanWrite(context);
+
+    const targets = [input.afterPageId, input.beforePageId, input.parentPageId];
+    if (targets.filter(Boolean).length !== 1) {
+      throw new BadRequestException(
+        'Pass exactly one of afterPageId, beforePageId or parentPageId',
+      );
+    }
+
+    const page = await this.findEditablePage(input.pageId, context);
+    const ability = await this.spaceAbility.createForUser(
+      context.user,
+      page.spaceId,
+    );
+    if (ability.cannot(SpaceCaslAction.Edit, SpaceCaslSubject.Page)) {
+      throw new ForbiddenException('No permission to move pages here');
+    }
+
+    const target = await this.findReadablePage(targets.find(Boolean), context);
+    if (target.id === page.id) {
+      throw new BadRequestException('A page cannot be moved next to itself');
+    }
+    if (target.spaceId !== page.spaceId) {
+      throw new BadRequestException(
+        'Pages can only be moved within the same space',
+      );
+    }
+
+    const parentPageId: string | null = input.parentPageId
+      ? target.id
+      : target.parentPageId;
+
+    if (parentPageId && parentPageId !== page.parentPageId) {
+      await this.findEditablePage(parentPageId, context);
+      const ancestors = await this.pageService.getPageBreadCrumbs(parentPageId);
+      if (ancestors.some((ancestor) => ancestor.id === page.id)) {
+        throw new BadRequestException('A page cannot be moved into itself');
+      }
+    }
+
+    const position = input.parentPageId
+      ? await this.pageService.nextPagePosition(page.spaceId, target.id)
+      : await this.pageService.getPositionNextTo(
+          target,
+          input.afterPageId ? 'after' : 'before',
+          page.id,
+        );
+
+    await this.pageService.movePage(
+      { pageId: page.id, position, parentPageId },
+      page,
+    );
+
+    return this.pageWriteResult(
+      'move_page',
+      AuditEvent.MCP_PAGE_MOVED,
+      'Page moved',
+      page.id,
+      context,
+      { oldParentPageId: page.parentPageId, parentPageId },
     );
   }
 
@@ -477,6 +578,34 @@ export class McpToolService {
       content: [{ type: 'text' as const, text }],
       structuredContent,
     };
+  }
+
+  /**
+   * The text is pure JSON so a client can parse it. A cut document must never be
+   * written back, so an oversized page is an error instead of being truncated.
+   */
+  private jsonPageResult(page: Page, sourceUrl: string): CallToolResult {
+    const { content, revision } = this.pageService.getContentWithRevision(page);
+    const length = JSON.stringify(content).length;
+    const max = this.environmentService.getMcpMaxPageChars();
+    if (length > max) {
+      throw new BadRequestException(
+        `Page is too large to read as json: ${length} characters, the limit is ${max}. Read it as markdown.`,
+      );
+    }
+
+    const result = {
+      pageId: page.id,
+      title: page.title,
+      icon: page.icon,
+      parentPageId: page.parentPageId,
+      sourceUrl,
+      space: (page as any).space,
+      updatedAt: page.updatedAt,
+      revision,
+      content,
+    };
+    return this.result(JSON.stringify(result), { page: result });
   }
 
   private clampLimit(limit?: number): number {

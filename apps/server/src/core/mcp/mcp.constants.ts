@@ -12,6 +12,7 @@ export const MCP_READONLY_TOOL_NAMES = [
 export const MCP_WRITE_TOOL_NAMES = [
   'create_page',
   'update_page',
+  'move_page',
   'delete_page',
 ] as const;
 
